@@ -24,6 +24,8 @@ COPY --chown=slicer:slicer app/orient.py /app/orient.py
 COPY --chown=slicer:slicer app/config/constants.js /app/config/constants.js
 COPY --chown=slicer:slicer app/services/slice/options.js /app/services/slice/options.js
 COPY --chown=slicer:slicer configs/prusa/FDM_N02_*.ini /app/configs/prusa/
+# Resin quotes (2026-12-28), Saturn 4 Ultra 16K. Also goes on the Azure Files share.
+COPY --chown=slicer:slicer configs/prusa/RESIN_S4U_*.ini /app/configs/prusa/
 
 RUN node --check /app/services/slice/engine.js \
     && node --check /app/services/slice/errors.js \

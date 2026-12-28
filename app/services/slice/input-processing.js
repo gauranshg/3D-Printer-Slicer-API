@@ -44,11 +44,13 @@ async function convertInputToStl(processableFile, filesCleanupList) {
  * laid upright models on their side (an 18 cm bust sliced at 10 cm tall),
  * adding supports and ~20% print time versus how the owner prints the same
  * file in Bambu Studio, which keeps the imported orientation.
+ * Resin keeps it too (2026-12-28), except when the model only fits the plate
+ * turned - see resolveSlaFitRotation. This stays the one switch for the search.
  * @param {'FDM'|'SLA'} technology Active technology mode.
  * @returns {boolean} True when orientation optimization should run.
  */
-function shouldOptimizeOrientation(technology) {
-    return technology !== 'FDM';
+function shouldOptimizeOrientation(_technology) {
+    return false;
 }
 
 /**
@@ -97,7 +99,34 @@ function shouldRetryWithoutOrientation(err, slicedFile, unorientedFile) {
     return true;
 }
 
+/** Every axis-aligned pose, as scale_model.py angles and the size it gives. */
+const AXIS_POSES = [
+    { rotationDeg: { x: 0, y: 0, z: 0 }, size: (d) => ({ x: d.x, y: d.y, z: d.z }) },
+    { rotationDeg: { x: 0, y: 0, z: 90 }, size: (d) => ({ x: d.y, y: d.x, z: d.z }) },
+    { rotationDeg: { x: 90, y: 0, z: 0 }, size: (d) => ({ x: d.x, y: d.z, z: d.y }) },
+    { rotationDeg: { x: 0, y: 90, z: 0 }, size: (d) => ({ x: d.z, y: d.y, z: d.x }) },
+    { rotationDeg: { x: 90, y: 0, z: 90 }, size: (d) => ({ x: d.z, y: d.x, z: d.y }) },
+    { rotationDeg: { x: 0, y: 90, z: 90 }, size: (d) => ({ x: d.y, y: d.z, z: d.x }) }
+];
+
+/**
+ * Rotation that makes a resin model fit the long, narrow plate: none when the
+ * uploaded pose fits, else the first axis-aligned turn that does. Returns null
+ * when nothing fits (the caller's size check then reports the uploaded size).
+ * @param {{x: number, y: number, z: number}} dimensions Uploaded size in mm.
+ * @param {{x: number, y: number, z: number}} max Largest printable size in mm.
+ * @returns {{x: number, y: number, z: number} | null} Angles in degrees.
+ */
+function resolveSlaFitRotation(dimensions, max) {
+    const pose = AXIS_POSES.find((candidate) => {
+        const size = candidate.size(dimensions);
+        return size.x <= max.x && size.y <= max.y && size.z <= max.z;
+    });
+    return pose ? { ...pose.rotationDeg } : null;
+}
+
 module.exports = {
+    resolveSlaFitRotation,
     convertInputToStl,
     shouldOptimizeOrientation,
     tryOptimizeOrientation,

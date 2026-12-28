@@ -10,7 +10,12 @@ const { enqueueSliceJob, toQueueErrorResponse } = require('./slice/queue');
 const { runCommand } = require('./slice/command');
 const { extractFirstSupportedFromZip } = require('./slice/zip');
 const { parseSliceOptions } = require('./slice/options');
-const { convertInputToStl, tryOptimizeOrientation, shouldRetryWithoutOrientation } = require('./slice/input-processing');
+const {
+    convertInputToStl,
+    tryOptimizeOrientation,
+    shouldRetryWithoutOrientation,
+    resolveSlaFitRotation
+} = require('./slice/input-processing');
 const { getModelInfo, parseOutputDetailed } = require('./slice/model-stats');
 const { resolveSlicerExecutable, buildSlicerCommandArgs } = require('./slice/engine');
 const { applyTransformAndValidateModel } = require('./slice/transform');
@@ -398,6 +403,17 @@ async function processSlice(req, res, options = {}) {
         const { baseConfigFile, orcaMachineConfigFile } = profileResolution;
 
         const buildVolumeLimits = resolveBuildVolumeLimits(engine, technology, baseConfigFile, orcaMachineConfigFile);
+
+        // Turn a resin model that only fits sideways, unless the caller chose
+        // its own size or rotation.
+        const { rotationDeg, targetSizeMm, scalePercent } = transformOptions;
+        const callerTransforms = scalePercent !== null
+            || Object.values(targetSizeMm).some((value) => value !== null)
+            || Object.values(rotationDeg).some((value) => value !== 0);
+        if (technology === 'SLA' && !callerTransforms) {
+            const fit = resolveSlaFitRotation(originalModelInfo, buildVolumeLimits.max);
+            if (fit) transformOptions.rotationDeg = fit;
+        }
 
         const prepareAndSlice = async (candidateFile, candidateModelInfo) => {
             const modelPreparation = await prepareModelForSlicingOrResponse(

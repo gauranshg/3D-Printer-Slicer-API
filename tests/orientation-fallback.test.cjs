@@ -7,11 +7,12 @@ const {
     tryOptimizeOrientation
 } = require('../app/services/slice/input-processing');
 
-test('FDM uploads keep their orientation; SLA is still optimized', async () => {
+test('uploads keep their orientation', async () => {
     assert.equal(shouldOptimizeOrientation('FDM'), false);
-    assert.equal(shouldOptimizeOrientation('SLA'), true);
+    assert.equal(shouldOptimizeOrientation('SLA'), false);
     const cleanup = [];
     assert.equal(await tryOptimizeOrientation('upload.stl', 'FDM', cleanup), 'upload.stl');
+    assert.equal(await tryOptimizeOrientation('upload.stl', 'SLA', cleanup), 'upload.stl');
     assert.deepEqual(cleanup, []);
 });
 

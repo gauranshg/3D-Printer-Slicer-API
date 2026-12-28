@@ -3,6 +3,7 @@
  */
 
 const fs = require('node:fs');
+const yauzl = require('yauzl');
 const { DEFAULTS } = require('../../config/constants');
 const { runCommand } = require('./command');
 
@@ -167,6 +168,59 @@ function applySlaEstimateIfNeeded(stats, technology, layerHeight) {
 }
 
 /**
+ * Read `config.ini` from a PrusaSlicer `.sl1` archive (a ZIP of layer images).
+ * @param {string} filePath Path to the `.sl1` file.
+ * @returns {Promise<string>} The file's text.
+ */
+function readSl1Config(filePath) {
+    return new Promise((resolve, reject) => {
+        yauzl.open(filePath, { lazyEntries: true }, (openError, zipFile) => {
+            if (openError) return reject(openError);
+            zipFile.on('error', reject);
+            zipFile.on('end', () => reject(new Error('Resin slice has no config.ini')));
+            zipFile.on('entry', (entry) => {
+                if (entry.fileName !== 'config.ini') return zipFile.readEntry();
+                return zipFile.openReadStream(entry, (streamError, stream) => {
+                    if (streamError) return reject(streamError);
+                    const chunks = [];
+                    stream.on('error', reject);
+                    stream.on('data', (chunk) => chunks.push(chunk));
+                    stream.on('end', () => {
+                        zipFile.close();
+                        resolve(Buffer.concat(chunks).toString('utf8'));
+                    });
+                });
+            });
+            return zipFile.readEntry();
+        });
+    });
+}
+
+/**
+ * Add resin volume (supports included) and layer count to SLA stats.
+ * Throws when either is missing: a resin quote must never be priced at zero.
+ * @param {object} stats Mutable stats object.
+ * @param {string} filePath Path to the `.sl1` file.
+ * @param {number|string} layerHeight Layer height in millimeters.
+ * @returns {Promise<void>}
+ */
+async function applySlaOutputStats(stats, filePath, layerHeight) {
+    const config = await readSl1Config(filePath);
+    const readNumber = (key) => {
+        const match = new RegExp(String.raw`^${key}\s*=\s*([0-9.]+)`, 'm').exec(config);
+        return match ? Number.parseFloat(match[1]) : 0;
+    };
+    const resinMl = readNumber('usedMaterial');
+    const layerCount = readNumber('numFast') + readNumber('numSlow');
+    if (!(resinMl > 0) || !(layerCount > 0)) {
+        throw new Error('Resin slice reported no material or no layers');
+    }
+    stats.resin_ml = resinMl;
+    stats.layer_count = layerCount;
+    stats.printed_height_mm = Math.round(layerCount * Number.parseFloat(layerHeight) * 1000) / 1000;
+}
+
+/**
  * Build normalized human-readable print time string from seconds.
  * @param {{print_time_seconds: number, print_time_readable: string}} stats Mutable stats object.
  * @param {'FDM'|'SLA'} technology Active technology.
@@ -199,6 +253,7 @@ async function parseOutputDetailed(filePath, technology, layerHeight, knownHeigh
     };
 
     parseFdmOutputStats(stats, technology, filePath, engine);
+    if (technology === 'SLA') await applySlaOutputStats(stats, filePath, layerHeight);
     applySlaEstimateIfNeeded(stats, technology, layerHeight);
     finalizeReadableTime(stats, technology);
 

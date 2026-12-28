@@ -4,6 +4,9 @@
 
 const path = require('node:path');
 
+/** Plate centres (mm): the Bambu A1 bed and the Saturn 4 Ultra 16K screen. */
+const PLATE_CENTER = { FDM: '128,128', SLA: '105.84,59.185' };
+
 /**
  * Resolve slicer executable name from engine identifier.
  * @param {'prusa'|'orca'} engine Slicer engine key.
@@ -30,7 +33,7 @@ function buildSlicerCommandArgs(technology, configFile, outputPath, infillPercen
         return ['--load-settings', settingsFiles, '--arrange', '1', '--orient', '1', '--slice', '0', '--outputdir', outputDir];
     }
 
-    const args = ['--load', configFile, '--center', '128,128'];
+    const args = ['--load', configFile, '--center', PLATE_CENTER[technology] || PLATE_CENTER.FDM];
 
     if (technology === 'SLA') {
         args.push('--export-sla', '--output', outputPath);

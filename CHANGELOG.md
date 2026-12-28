@@ -2,6 +2,18 @@
 
 All notable changes to this project are documented in this file.
 
+## cloud-deploy-a1 (2026-12-28, resin quotes)
+
+### Added
+
+- `configs/prusa/RESIN_S4U_0.05mm.ini`: quoting profile for the ELEGOO Saturn 4 Ultra 16K (max model 210 x 117 x 210 mm). Its 1 mm raft brings resin use within 6% of SatelLite on `estimator/3.stl` and `4.stl`. Send it as `prusaProfile` with `layerHeight=0.05` and `material=ABS-Like`. It must also be uploaded to the Azure Files share `configs`.
+- SLA responses now carry `stats.resin_ml` (supports included), `stats.layer_count` and `stats.printed_height_mm`, read from the `.sl1` archive. A slice that reports no resin fails. Before, SLA slices always returned zero material.
+
+### Changed
+
+- SLA keeps the uploaded orientation and only turns a model, axis-aligned, when that makes it fit the plate. The stable-pose search is no longer used.
+- SLA jobs are centred on the Saturn plate. FDM arguments and results are unchanged.
+
 ## cloud-deploy-a1 (2026-11-05, print-time calibration)
 
 ### Changed
