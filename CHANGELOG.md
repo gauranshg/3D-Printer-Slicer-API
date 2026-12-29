@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented in this file.
 
+## cloud-deploy-a1 (2026-12-29, faster model measuring)
+
+### Changed
+
+- `getModelInfo` (`app/services/slice/model-stats.js`) measures a binary STL directly instead of starting `prusa-slicer --info`, which took 0.1-0.4 s on ordinary files and about 4 s on a 56 MB one. Sizes match `--info` to all six decimals.
+  - ASCII STL, incomplete files, non-finite coordinates, and models whose outermost triangles are loose or cracked (PrusaSlicer drops or moves those) still use `--info`.
+
 ## cloud-deploy-a1 (2026-12-28, resin quotes)
 
 ### Added

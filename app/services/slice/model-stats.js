@@ -8,11 +8,104 @@ const { DEFAULTS } = require('../../config/constants');
 const { runCommand } = require('./command');
 
 /**
- * Read model dimensions from `prusa-slicer --info` output.
+ * Check that the triangles around one vertex close up: every edge leaving it is
+ * shared by exactly two triangles. PrusaSlicer drops loose triangles and moves
+ * cracked ones when it loads a file, so a vertex that fails this may not count.
+ * @param {DataView} view Binary STL content.
+ * @param {number} vertexOffset Byte offset of the vertex.
+ * @returns {boolean} True when the surface is closed around the vertex.
+ */
+function isClosedAroundVertex(view, vertexOffset) {
+    const x = view.getFloat32(vertexOffset, true);
+    const y = view.getFloat32(vertexOffset + 4, true);
+    const z = view.getFloat32(vertexOffset + 8, true);
+    const keyAt = (offset) => `${view.getFloat32(offset, true)},${view.getFloat32(offset + 4, true)},${view.getFloat32(offset + 8, true)}`;
+    const vertexKey = keyAt(vertexOffset);
+    const edges = new Map();
+
+    for (let triangle = 96; triangle < view.byteLength; triangle += 50) {
+        for (let corner = 0; corner < 3; corner += 1) {
+            const offset = triangle + corner * 12;
+            if (view.getFloat32(offset, true) !== x
+                || view.getFloat32(offset + 4, true) !== y
+                || view.getFloat32(offset + 8, true) !== z) continue;
+
+            const next = keyAt(triangle + ((corner + 1) % 3) * 12);
+            const previous = keyAt(triangle + ((corner + 2) % 3) * 12);
+            const isDegenerate = next === previous || next === vertexKey || previous === vertexKey;
+            if (!isDegenerate) {
+                edges.set(next, (edges.get(next) || 0) + 1);
+                edges.set(previous, (edges.get(previous) || 0) + 1);
+            }
+            break;
+        }
+    }
+
+    return edges.size > 0 && [...edges.values()].every((count) => count === 2);
+}
+
+/**
+ * Measure a binary STL straight from its vertices, instead of starting
+ * PrusaSlicer just to ask. Returns null for anything else (ASCII STL, odd
+ * lengths, a loose outermost triangle), which then takes the `--info` route.
+ * @param {string} filePath Path to mesh file.
+ * @returns {Promise<{x: number, y: number, z: number, height_mm: number} | null>} Size metrics.
+ */
+async function readBinaryStlSize(filePath) {
+    if (!filePath.toLowerCase().endsWith('.stl')) return null;
+
+    try {
+        const data = await fs.promises.readFile(filePath);
+        if (data.length < 84) return null;
+        const triangles = data.readUInt32LE(80);
+        if (triangles === 0 || data.length !== 84 + triangles * 50) return null;
+        // PrusaSlicer takes a file for ASCII, and fails, without a byte above 127 here.
+        if (data.length < 212 || !data.subarray(84, 212).some((byte) => byte > 127)) return null;
+
+        const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+        const min = [Infinity, Infinity, Infinity];
+        const max = [-Infinity, -Infinity, -Infinity];
+        const outermost = [0, 0, 0, 0, 0, 0];
+        for (let triangle = 96; triangle < data.length; triangle += 50) {
+            for (let i = 0; i < 9; i += 1) {
+                const value = view.getFloat32(triangle + i * 4, true);
+                if (!Number.isFinite(value)) return null;
+                const axis = i % 3;
+                if (value < min[axis]) {
+                    min[axis] = value;
+                    outermost[axis] = triangle + (i - axis) * 4;
+                }
+                if (value > max[axis]) {
+                    max[axis] = value;
+                    outermost[axis + 3] = triangle + (i - axis) * 4;
+                }
+            }
+        }
+        if (![...new Set(outermost)].every((offset) => isClosedAroundVertex(view, offset))) return null;
+
+        // PrusaSlicer centres the model and moves it back in 32-bit floats before
+        // measuring. Repeat that, or a 256 mm model can read 256.000008 and be refused.
+        const [x, y, z] = max.map((high, axis) => {
+            const centre = (high + min[axis]) / 2;
+            const settle = (value) => Math.fround(Math.fround(value - Math.fround(centre)) + centre);
+            return Number((settle(high) - settle(min[axis])).toFixed(6));
+        });
+        return { x, y, z, height_mm: z };
+    } catch (err) {
+        console.warn(`[WARN] Could not measure STL directly: ${err.message}`);
+        return null;
+    }
+}
+
+/**
+ * Read model dimensions: directly for a binary STL, else from `prusa-slicer --info` output.
  * @param {string} filePath Path to mesh file.
  * @returns {Promise<{x: number, y: number, z: number, height_mm: number}>} Parsed size metrics.
  */
 async function getModelInfo(filePath) {
+    const measured = await readBinaryStlSize(filePath);
+    if (measured) return measured;
+
     try {
         const { stdout } = await runCommand('prusa-slicer', ['--info', filePath]);
         let x = 0;
